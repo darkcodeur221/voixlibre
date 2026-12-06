@@ -24,7 +24,9 @@
         <div id="chips"></div>
         <div id="sentence" class="placeholder">Touchez des mots pour construire votre message…</div>
       </div>
+      <button class="text-btn" id="activity-btn" data-target data-action="activity" data-scan-row="0" data-scan-order="6" hidden>⭐</button>
       <span id="ctx" title="Contexte"></span>
+      <button class="text-btn" id="model-btn" title="Mode modèle : l'adulte montre les mots en parlant">👤 Modèle</button>
       <span id="head-status" hidden><span id="head-dot">🔴</span><button class="text-btn" id="recenter">Recentrer</button></span>
       <button class="text-btn" id="edit-done" hidden>✏️ Terminer</button>
       <button class="icon-btn" id="open-settings" aria-label="Réglages">⚙️</button>
@@ -36,9 +38,11 @@
         <button class="action speak" data-target data-action="speak" data-scan-row="0" data-scan-order="1"><span>▶</span>Parler</button>
         <button class="action back" data-target data-action="back" data-scan-row="0" data-scan-order="2"><span>⌫</span>Effacer</button>
         <button class="action clear" data-target data-action="clear" data-scan-row="0" data-scan-order="3"><span>✕</span>Tout effacer</button>
+        <button class="action urgent" data-target data-action="urgence" data-scan-row="0" data-scan-order="5"><span>🆘</span>Urgence</button>
         <button class="action ai" id="ai-btn" data-target data-action="ai" data-scan-row="0" data-scan-order="4" hidden><span>✨</span>Reformuler</button>
       </aside>
     </main>
+    <div id="model-banner" hidden>👤 Mode modèle (adulte)</div>
     <div id="scan-overlay" hidden></div>
     <div id="head-pointer" hidden></div>
     <div id="notice" hidden><span id="notice-text"></span><button class="text-btn" id="notice-ok">OK</button></div>
@@ -49,11 +53,18 @@
     <div id="settings-body"></div>
   </section>
 
+  <section id="progress" hidden>
+    <header><button class="icon-btn" id="close-progress" aria-label="Retour">←</button><h1>Progrès</h1></header>
+    <div id="progress-body"></div>
+  </section>
+
   <dialog id="add-word">
     <form method="dialog">
       <h2>Ajouter un mot dans cette case</h2>
       <label>Mot ou expression <input name="label" required autocomplete="off"></label>
       <label>Emoji (pictogramme de secours) <input name="emoji" maxlength="4" autocomplete="off"></label>
+      <label>Photo (facultatif : objet, lieu ou personne réels) <input name="photo" type="file" accept="image/*"></label>
+      <label>Phrase prononcée (facultatif) <input name="speak" autocomplete="off" placeholder="ex. Je veux jouer à la console."></label>
       <div class="chips" id="add-word-classes"></div>
       <p class="hint">Le pictogramme ARASAAC est cherché automatiquement à partir du mot.</p>
       <menu><button value="cancel" formnovalidate>Annuler</button><button value="ok" class="primary">Ajouter</button></menu>

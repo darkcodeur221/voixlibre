@@ -25,6 +25,16 @@ Conseils iPad :
 - IA optionnelle (Claude) avec la clé API de l'aidant, stockée uniquement sur l'appareil.
 - Mode édition : masquer des mots sans rien déplacer, ajouter ses mots dans les cases vides.
 
+### Fonctions issues de la recherche (voir [REVUE.md](REVUE.md))
+
+- **👤 Mode modèle** : l'adulte montre les mots en parlant (modelage) ; ses touches sont comptées à part.
+- **🆘 Urgence** : pause, aide, stop, trop de bruit, coin calme… prononcés immédiatement.
+- **Mes envies** : vocabulaire adapté à un préado (jeux vidéo, YouTube, « trop bien », « je veux être seul »…).
+- **Photos** pour les mots ajoutés et **phrase prononcée** personnalisable.
+- **⭐ Activité préparée par l'IA** : l'aidant décrit l'activité à venir, une page de mots utiles est créée.
+- **Guide de l'aidant** et **défi du jour**.
+- **Page Progrès** (sur l'appareil) : mots choisis seul, variété, phrases, fonctions de communication, export CSV.
+
 ## Développement
 
 Aucune compilation : HTML, CSS et modules JavaScript.

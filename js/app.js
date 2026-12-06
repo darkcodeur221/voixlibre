@@ -5,6 +5,7 @@ import { buildSentence } from './grammar.js';
 import { NgramPredictor } from './predictor.js';
 import { computeContext, PLACE_KINDS } from './context.js';
 import { HeadTracker, HeadPointer } from './head.js';
+import { logWord, logMessage, stats, exportCSV, clearLog } from './progress.js';
 
 const HOME = 'accueil';
 const COLS = 8;
@@ -30,16 +31,22 @@ const store = {
   custom: saved.custom ?? {}, // « page:case » → mot
   places: saved.places ?? [],
   arasaacIds: saved.arasaacIds ?? {},
+  activity: saved.activity ?? null, // page « juste à temps » préparée par l'IA
+  childAge: saved.childAge ?? 11,
 };
 let apiKey = localStorage.getItem(KEY_STORE) ?? '';
 const predictor = new NgramPredictor(DATA.corpus, saved.ngram);
 let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => localStorage.setItem(STORE, JSON.stringify({
-    settings: store.settings, hidden: [...store.hidden], custom: store.custom, places: store.places,
-    arasaacIds: store.arasaacIds, ngram: predictor.export(),
-  })), 400);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        settings: store.settings, hidden: [...store.hidden], custom: store.custom, places: store.places,
+        arasaacIds: store.arasaacIds, ngram: predictor.export(), activity: store.activity, childAge: store.childAge,
+      }));
+    } catch { notice('Mémoire pleine : supprimez quelques photos de mots ajoutés.'); }
+  }, 400);
 }
 const S = () => store.settings;
 
@@ -55,10 +62,16 @@ for (const page of Object.values(DATA.pages)) {
     if (w.link) FOLDER_OF_PAGE[w.link] ??= w.id;
   }
 }
-const word = (id) => BASE_WORDS[id] ?? Object.values(store.custom).find((w) => w.id === id);
-const pageOf = (id) => PAGE_OF[id] ?? Object.entries(store.custom).find(([, w]) => w.id === id)?.[0].split(':')[0];
-const pageSlots = (id) => DATA.pages[id].slots.map((w, i) => w ?? store.custom[`${id}:${i}`] ?? null);
-const allWords = () => [...Object.values(BASE_WORDS), ...Object.values(store.custom)];
+const ACTIVITY = 'activite';
+const activityWords = () => store.activity?.words ?? [];
+const word = (id) => BASE_WORDS[id] ?? Object.values(store.custom).find((w) => w.id === id) ?? activityWords().find((w) => w.id === id);
+const pageOf = (id) => PAGE_OF[id] ?? Object.entries(store.custom).find(([, w]) => w.id === id)?.[0].split(':')[0]
+  ?? (activityWords().some((w) => w.id === id) ? ACTIVITY : undefined);
+function pageSlots(id) {
+  if (id === ACTIVITY) { const w = activityWords(); return Array.from({ length: 48 }, (_, i) => w[i] ?? null); }
+  return (DATA.pages[id] ?? DATA.pages[HOME]).slots.map((w, i) => w ?? store.custom[`${id}:${i}`] ?? null);
+}
+const allWords = () => [...Object.values(BASE_WORDS), ...Object.values(store.custom), ...activityWords()];
 
 function isVisible(id) {
   if (store.hidden.has(id)) return false;
@@ -78,6 +91,7 @@ const ui = {
   pageId: HOME, message: [], sentence: '', aiSentence: null, aiBusy: false,
   predictions: [], highlights: new Map(), context: computeContext({ now: new Date(), places: [], useTime: S().contextTime }),
   editMode: false, position: null, pendingPlace: null, lastSelect: 0,
+  modelMode: false, modelTimer: 0,
 };
 
 // ---------------------------------------------------------------- Pictogrammes ARASAAC
@@ -85,6 +99,7 @@ const inFlight = new Set();
 let lookups = 0;
 const queue = [];
 function pictoHTML(w) {
+  if (w.photo) return `<span class="picto photo" data-picto="${esc(w.id)}"><img src="${w.photo}" alt=""></span>`;
   const id = store.arasaacIds[w.id];
   // L'emoji s'affiche pendant le chargement (et hors ligne) ; l'image le remplace une fois chargée.
   const img = S().arasaac && id > 0
@@ -92,7 +107,7 @@ function pictoHTML(w) {
   return `<span class="picto" data-picto="${esc(w.id)}"><span class="emoji">${esc(w.emoji || '⭐')}</span>${img}</span>`;
 }
 function ensurePicto(w) {
-  if (!S().arasaac) return;
+  if (!S().arasaac || w.photo) return;
   const fixed = w.picto?.startsWith('#') ? Number(w.picto.slice(1)) : NaN;
   if (fixed > 0) { if (store.arasaacIds[w.id] !== fixed) { store.arasaacIds[w.id] = fixed; refreshPicto(w); } return; }
   if (w.id in store.arasaacIds || inFlight.has(w.id)) return;
@@ -195,6 +210,20 @@ function renderBar() {
   $('#ai-btn').lastChild.textContent = ui.aiBusy ? '…' : 'Reformuler';
   $('#head-status').hidden = S().accessMode !== 'HEAD';
   $('#scan-overlay').hidden = S().accessMode !== 'SCAN';
+  const act = $('#activity-btn');
+  act.hidden = !store.activity;
+  if (store.activity) act.textContent = `⭐ ${store.activity.title}`;
+  $('#model-btn').classList.toggle('on', ui.modelMode);
+  $('#model-banner').hidden = !ui.modelMode;
+  document.body.classList.toggle('model', ui.modelMode);
+}
+
+/** Mode modèle : l'adulte montre les mots en parlant (modelage). Se coupe seul après 2 min sans touche. */
+function setModelMode(on) {
+  ui.modelMode = on;
+  clearTimeout(ui.modelTimer);
+  if (on) ui.modelTimer = setTimeout(() => setModelMode(false), 120000);
+  renderBar();
 }
 
 // ---------------------------------------------------------------- Actions
@@ -214,6 +243,8 @@ function runAction(action) {
     case 'back': ui.message.pop(); ui.aiSentence = null; onMessageChanged(); break;
     case 'clear': ui.message = []; ui.aiSentence = null; speechSynthesis?.cancel(); onMessageChanged(); break;
     case 'ai': reformulate(); break;
+    case 'urgence': ui.pageId = 'urgence'; renderGrid(); break;
+    case 'activity': if (store.activity) { ui.pageId = ACTIVITY; renderGrid(); } break;
   }
 }
 
@@ -239,7 +270,10 @@ function select(w) {
   if (w.link) { ui.pageId = w.link; renderGrid(); return; }
   ui.message.push(w);
   ui.aiSentence = null;
-  if (S().speakOnTap) speak(w.speak ?? w.label);
+  logWord(w, ui.modelMode ? 'a' : 'e', S().accessMode.toLowerCase());
+  if (ui.modelMode) setModelMode(true); // prolonge le mode modèle
+  // Un message d'urgence est toujours dit immédiatement.
+  if (S().speakOnTap || w.id.startsWith('u_')) speak(w.speak ?? w.label);
   if (S().autoReturnHome && ui.pageId !== HOME) { ui.pageId = HOME; renderGrid(); }
   onMessageChanged();
 }
@@ -248,7 +282,9 @@ function speakMessage() {
   const text = ui.aiSentence ?? ui.sentence;
   if (!text) return;
   speak(text);
-  predictor.learn(ui.message.filter((w) => !w.link).map((w) => w.id)); // apprentissage adaptatif
+  logMessage(ui.message, ui.modelMode ? 'a' : 'e');
+  // Apprentissage adaptatif : uniquement à partir des messages de l'enfant, pas des modèles de l'adulte.
+  if (!ui.modelMode) predictor.learn(ui.message.filter((w) => !w.link).map((w) => w.id));
   save();
 }
 
@@ -459,6 +495,8 @@ document.addEventListener('vl-select', (e) => runAction(e.target.closest('[data-
 $('#notice-ok').addEventListener('click', () => { $('#notice').hidden = true; });
 $('#edit-done').addEventListener('click', () => { ui.editMode = false; render(); });
 $('#open-settings').addEventListener('click', openSettings);
+$('#model-btn').addEventListener('click', () => setModelMode(!ui.modelMode));
+$('#close-progress').addEventListener('click', () => { $('#progress').hidden = true; });
 $('#close-settings').addEventListener('click', closeSettings);
 
 // ---------------------------------------------------------------- Ajout de mot (mode édition)
@@ -476,15 +514,37 @@ function paintClasses() {
     .map(([k, v]) => `<button type="button" data-cls="${k}" class="${k === addClass ? 'on' : ''}">${v}</button>`).join('');
 }
 $('#add-word-classes').addEventListener('click', (e) => { const b = e.target.closest('[data-cls]'); if (b) { addClass = b.dataset.cls; paintClasses(); } });
-$('#add-word').addEventListener('close', () => {
+$('#add-word').addEventListener('close', async () => {
   if ($('#add-word').returnValue !== 'ok' || !addTarget) return;
   const f = $('#add-word form');
   const label = f.label.value.trim();
   if (!label) return;
-  store.custom[addTarget] = { id: `perso_${Date.now()}`, label, cls: addClass, emoji: f.emoji.value.trim() || '⭐',
+  const target = addTarget; addTarget = null;
+  const w = { id: `perso_${Date.now()}`, label, cls: addClass, emoji: f.emoji.value.trim() || '⭐',
     person: addClass === 'NOUN' && label[0] === label[0].toUpperCase() && label[0] !== label[0].toLowerCase() };
-  addTarget = null; save(); renderGrid();
+  if (f.speak.value.trim()) w.speak = f.speak.value.trim();
+  const file = f.photo.files?.[0];
+  if (file) { try { w.photo = await shrinkPhoto(file); } catch { notice('Photo illisible : le mot est ajouté sans photo.'); } }
+  store.custom[target] = w;
+  save(); renderGrid();
 });
+
+/** Réduit une photo à 256 px pour tenir dans la mémoire de l'appareil. */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = 256 / Math.max(img.width, img.height, 1);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * Math.min(1, k)); c.height = Math.round(img.height * Math.min(1, k));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
 
 // ---------------------------------------------------------------- Réglages
 function openSettings() { scanReset(); clearInterval(scan.timer); renderSettings(); $('#settings').hidden = false; }
@@ -515,6 +575,12 @@ function renderSettings() {
     `<div class="list-item"><span>${PLACE_KINDS[p.kind].emoji} ${esc(p.name)} (rayon ${p.radiusM} m)</span><button class="btn outline" data-del-place="${i}">Supprimer</button></div>`).join('');
 
   $('#settings-body').innerHTML = `
+    <h2>Guide de l'aidant</h2>
+    <p class="defi">🎯 <b>Défi du jour :</b> ${esc(dailyChallenge())}</p>
+    <details><summary>Les 7 gestes qui font progresser (issus de la recherche)</summary>${GUIDE_HTML}</details>
+    <div class="row"><button class="btn" id="open-progress">📈 Voir les progrès</button>
+      <label class="row" style="gap:6px">Âge de l'enfant <input id="child-age" type="number" min="3" max="25" value="${store.childAge}" style="width:80px"></label></div>
+
     <h2>Voix</h2>
     ${range('speechRate', 'Vitesse de la voix', 0.5, 2, 0.05, num)}
     ${range('pitch', 'Hauteur de la voix', 0.5, 2, 0.05, num)}
@@ -545,7 +611,12 @@ function renderSettings() {
       <div class="row"><input type="password" id="api-key" placeholder="Clé API Anthropic" value="${esc(apiKey)}" autocomplete="off">
         <button class="btn" id="save-key">Enregistrer</button></div>
       ${chips('aiModel', [['claude-opus-5-5', 'Opus 5.5 (par défaut)'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5 (le plus rapide)']])}
-      ${sw('aiPredict', 'Prédiction des mots par l\'IA')}` : ''}
+      ${sw('aiPredict', 'Prédiction des mots par l\'IA')}
+      <h3>Préparer une activité (vocabulaire « juste à temps »)</h3>
+      <p class="hint">Décrivez une activité à venir : l'IA prépare une page de mots utiles, accessible par le bouton ⭐ en haut de l'écran.</p>
+      <div class="row"><input id="activity-text" placeholder="ex. anniversaire chez mamie, piscine, faire un gâteau" autocomplete="off">
+        <button class="btn" id="make-activity">Préparer</button></div>
+      ${store.activity ? `<div class="list-item"><span>⭐ Page actuelle : ${esc(store.activity.title)} (${store.activity.words.length} mots)</span><button class="btn outline" id="del-activity">Supprimer</button></div>` : ''}` : ''}
 
     <h2>Contexte</h2>
     ${sw('contextTime', 'Vocabulaire selon le moment de la journée')}
@@ -587,6 +658,7 @@ function sec(v) { return (Number(v) / 1000).toFixed(1).replace('.', ',') + ' s';
 
 let placeKind = 'MAISON';
 $('#settings-body').addEventListener('input', (e) => {
+  if (e.target.id === 'child-age') { store.childAge = Math.min(25, Math.max(3, Number(e.target.value) || 11)); save(); return; }
   const key = e.target.dataset.key; if (!key) return;
   if (e.target.type === 'range') {
     const v = Number(e.target.value);
@@ -613,6 +685,9 @@ $('#settings-body').addEventListener('click', (e) => {
   }
   const id = e.target.id;
   if (id === 'test-voice') speak("Bonjour, je m'appelle VoixLibre.");
+  if (id === 'open-progress') { renderProgress(); $('#progress').hidden = false; }
+  if (id === 'del-activity') { store.activity = null; if (ui.pageId === ACTIVITY) ui.pageId = HOME; save(); renderSettings(); }
+  if (id === 'make-activity') makeActivity();
   if (id === 'edit-mode') { ui.editMode = true; closeSettings(); }
   if (id === 'save-key') { apiKey = $('#api-key').value.trim(); localStorage.setItem(KEY_STORE, apiKey); notice('Clé enregistrée sur cet appareil.'); refreshPredictions(); }
   if (id === 'save-place') {
@@ -648,3 +723,96 @@ render();
 onMessageChanged();
 applyAccessMode();
 keepAwake();
+
+// ---------------------------------------------------------------- Activité préparée par l'IA
+async function makeActivity() {
+  const activity = $('#activity-text')?.value.trim();
+  if (!activity) return notice("Décrivez d'abord l'activité.");
+  if (!apiKey) return notice('Ajoutez votre clé API Anthropic (champ ci-dessus).');
+  const btn = $('#make-activity'); btn.disabled = true; btn.textContent = 'Préparation…';
+  try {
+    const { prepareActivity } = await import('./ai.js');
+    const words = await prepareActivity({ apiKey, model: S().aiModel, activity, age: store.childAge });
+    store.activity = { title: activity.length > 24 ? activity.slice(0, 23) + '…' : activity, words };
+    save(); renderBar();
+    notice(`Page « ${store.activity.title} » prête : touchez ⭐ en haut de l'écran.`);
+  } catch (e) { notice(e.message); }
+  renderSettings();
+}
+
+// ---------------------------------------------------------------- Guide de l'aidant (formation des partenaires)
+const GUIDE = [
+  ['Montrer sans exiger (modelage)', "Touchez les mots en parlant à l'enfant, avec le bouton « 👤 Modèle ». C'est la pratique la mieux démontrée : on lui montre comment l'app sert, sans lui demander de répéter."],
+  ['Attendre', "Après une question ou une pause, comptez lentement jusqu'à 10 avant d'aider. Beaucoup d'enfants ont besoin de ce temps pour répondre."],
+  ['Répondre à chaque message', 'Même un mot qui semble « au hasard » : réagissez comme s\'il était voulu. C\'est en voyant l\'effet de ses messages qu\'il comprend leur pouvoir.'],
+  ['Partir de ses passions', 'Ajoutez ses intérêts (jeux, vidéos, personnages, aliments) dans les cases vides, avec une photo si possible.'],
+  ['Toujours disponible', "L'iPad l'accompagne partout : repas, voiture, école, jeux. Pas seulement pendant des séances."],
+  ['Toutes les fonctions', 'Pas seulement demander : refuser (« non », « stop »), commenter (« trop bien »), questionner, parler de ses émotions.'],
+  ['Plutôt que la crise, la parole', 'Montrez souvent le bouton 🆘 Urgence (pause, aide, trop de bruit), surtout dans les moments calmes, pour qu\'il puisse l\'utiliser avant une crise.'],
+];
+const GUIDE_HTML = '<ol class="guide">' + GUIDE.map(([t, d]) => `<li><b>${t}.</b> ${d}</li>`).join('') + '</ol>';
+const CHALLENGES = [
+  'Au goûter, modélisez « encore » et « fini » au moins 5 fois chacun.',
+  "Pendant un jeu qu'il aime, modélisez « encore », « à moi de jouer » et « stop ».",
+  'Commentez 3 fois une activité avec « trop bien » ou « c\'est drôle », sans rien lui demander.',
+  'Montrez le bouton 🆘 Urgence et modélisez « pause » à un moment calme.',
+  "Posez une question, puis attendez 10 secondes en silence avant d'aider.",
+  'Ajoutez une photo de son jeu ou de sa vidéo préférée dans une case vide.',
+  'Modélisez une phrase de 2 mots : « je veux » + ce qu\'il désire.',
+  'Laissez-le refuser : modélisez « non » et respectez sa réponse.',
+  "Au moment de sortir, modélisez « aller » + le lieu (« aller parc »).",
+  'Modélisez une émotion que vous voyez chez lui : « tu es content », « tu es fatigué ».',
+];
+function dailyChallenge() {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  return CHALLENGES[Math.floor(d.getTime() / 86400000) % CHALLENGES.length];
+}
+
+// ---------------------------------------------------------------- Page « Progrès »
+function renderProgress() {
+  const st = stats();
+  const trend = (a, b) => (b === 0 ? (a > 0 ? '<span class="up">nouveau</span>' : '') : a > b ? `<span class="up">▲ ${a - b}</span>` : a < b ? `<span class="down">▼ ${b - a}</span>` : '<span>=</span>');
+  const tile = (label, a, b, hint) => `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${a}</div><div class="tile-trend">${trend(a, b)} <span class="muted">vs 7 j précédents</span></div>${hint ? `<div class="muted">${hint}</div>` : ''}</div>`;
+  const w = st.thisWeek, l = st.lastWeek;
+  const max = Math.max(1, ...st.perDay.map((d) => d.child + d.modeled));
+  const fmtDay = (t) => new Date(t).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' });
+  const bars = st.perDay.map((d) => `<div class="bar-col" title="${fmtDay(d.day)} : ${d.child} mot(s) choisis seul, ${d.modeled} modélisé(s)">
+      <div class="bar-stack"><div class="bar model" style="height:${(d.modeled / max) * 100}%"></div><div class="bar child" style="height:${(d.child / max) * 100}%"></div></div>
+      <div class="bar-label">${new Date(d.day).getDate()}</div></div>`).join('');
+  const fnMax = Math.max(1, ...st.functions.map(([, n]) => n));
+  $('#progress-body').innerHTML = `
+    <p class="defi">🎯 <b>Défi du jour :</b> ${esc(dailyChallenge())}</p>
+    <h2>Les 7 derniers jours</h2>
+    <div class="tiles">
+      ${tile('Mots choisis seul', w.words, l.words)}
+      ${tile('Mots différents', w.distinct, l.distinct, 'La variété compte plus que la quantité.')}
+      ${tile('Messages prononcés', w.messages, l.messages)}
+      ${tile('Messages de 2 mots ou plus', w.multi, l.multi)}
+      ${tile('Modèles de l\'adulte', w.modeled, l.modeled, 'Plus on modélise, plus l\'enfant progresse.')}
+    </div>
+    <h2>Par jour (14 jours)</h2>
+    <div class="legend"><span class="sw child"></span> choisis seul <span class="sw model"></span> modélisés par l'adulte</div>
+    <div class="bars" role="img" aria-label="Mots par jour sur 14 jours">${bars}</div>
+    <h2>Fonctions de communication (7 jours)</h2>
+    ${st.functions.length ? st.functions.map(([f, n]) => `<div class="fn"><span class="fn-label">${f}</span><span class="fn-bar"><span style="width:${(n / fnMax) * 100}%"></span></span><span class="fn-n">${n}</span></div>`).join('') : '<p class="muted">Pas encore de données.</p>'}
+    <p class="hint">Viser l'équilibre : demander, mais aussi refuser, commenter, questionner et exprimer ses besoins.</p>
+    <h2>Mots les plus utilisés seul (7 jours)</h2>
+    <p>${st.top.length ? st.top.map((t) => `<span class="pill">${esc(t.label)} <b>${t.n}</b></span>`).join(' ') : '<span class="muted">Pas encore de données.</span>'}</p>
+    <h2>Nouveaux mots cette semaine</h2>
+    <p>${st.newWords.length ? st.newWords.map((t) => `<span class="pill new">${esc(t)}</span>`).join(' ') : '<span class="muted">Aucun pour l\'instant.</span>'}</p>
+    <h2>Partager avec l'orthophoniste</h2>
+    <p class="hint">Les données restent sur cet iPad. L'export produit un fichier tableur (CSV) que vous pouvez envoyer.
+      Les chiffres sont indicatifs : ils complètent l'observation, ils ne la remplacent pas.</p>
+    <div class="row"><button class="btn" id="export-csv">⬇️ Exporter (CSV)</button><button class="btn outline" id="clear-log">Effacer l'historique</button></div>`;
+}
+$('#progress-body').addEventListener('click', async (e) => {
+  if (e.target.id === 'export-csv') {
+    const blob = new Blob(['\ufeff' + exportCSV()], { type: 'text/csv;charset=utf-8' });
+    const name = `voixlibre-${new Date().toISOString().slice(0, 10)}.csv`;
+    const file = new File([blob], name, { type: 'text/csv' });
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: 'VoixLibre — suivi' }); return; } catch { /* annulé */ } }
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove();
+  }
+  if (e.target.id === 'clear-log' && confirm("Effacer tout l'historique de suivi ? Cette action est définitive.")) { clearLog(); renderProgress(); }
+});

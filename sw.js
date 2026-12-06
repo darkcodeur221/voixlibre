@@ -1,8 +1,8 @@
 // Fonctionnement hors ligne : l'app, les pictogrammes déjà vus et le modèle de suivi de tête restent en cache.
-const VERSION = 'voixlibre-v1';
+const VERSION = 'voixlibre-v2';
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/data.js', 'js/grammar.js', 'js/predictor.js', 'js/context.js', 'js/head.js', 'js/ai.js',
+  'js/app.js', 'js/data.js', 'js/grammar.js', 'js/predictor.js', 'js/context.js', 'js/head.js', 'js/ai.js', 'js/progress.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 const RUNTIME = 'voixlibre-runtime';

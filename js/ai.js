@@ -53,6 +53,37 @@ export async function reformulate({ apiKey, model, message, offline, contextLabe
   return text || offline;
 }
 
+/**
+ * Vocabulaire « juste à temps » : l'aidant décrit une activité à venir,
+ * Claude propose les mots utiles pour y participer (demander, commenter, refuser).
+ */
+export async function prepareActivity({ apiKey, model, activity, age }) {
+  const system = [
+    "Tu prépares une page de vocabulaire pour une application de CAA par pictogrammes, en français.",
+    `L'utilisateur est un enfant autiste d'environ ${age} ans, peu ou pas verbal.`,
+    "À partir de l'activité décrite par l'aidant, propose 12 à 16 mots ou courtes expressions qui lui permettront d'y participer :",
+    "objets et personnes de l'activité, actions, demander (encore, aide), refuser (stop, fini), commenter (j'aime, c'est drôle), émotions.",
+    "Vocabulaire respectueux de son âge, jamais bébé. Mots simples et concrets, faciles à illustrer.",
+    'Réponds uniquement par un tableau JSON, sans texte autour : [{"label":"...","emoji":"...","classe":"NOUN|VERB|DESCRIPTOR|SOCIAL|MISC","dire":"phrase complète facultative"}].',
+    '« classe » : NOUN pour les noms, VERB pour les verbes à l\'infinitif, DESCRIPTOR pour les adjectifs, SOCIAL pour les expressions toutes faites (avec « dire »), MISC sinon.',
+  ].join('\n');
+  const text = await ask(apiKey, model, system, `Activité : ${activity}`);
+  const json = text.slice(text.indexOf('['), text.lastIndexOf(']') + 1);
+  const allowed = new Set(['NOUN', 'VERB', 'DESCRIPTOR', 'SOCIAL', 'MISC']);
+  const items = JSON.parse(json)
+    .filter((x) => x && typeof x.label === 'string' && x.label.trim())
+    .slice(0, 16)
+    .map((x, i) => ({
+      id: `act_${Date.now()}_${i}`,
+      label: x.label.trim().slice(0, 40),
+      emoji: typeof x.emoji === 'string' ? x.emoji.slice(0, 4) : '⭐',
+      cls: allowed.has(x.classe) ? x.classe : 'MISC',
+      ...(typeof x.dire === 'string' && x.dire.trim() && x.classe === 'SOCIAL' ? { speak: x.dire.trim() } : {}),
+    }));
+  if (!items.length) throw new Error("L'IA n'a pas proposé de mots exploitables. Réessayez avec une autre description.");
+  return items;
+}
+
 export async function predictNext({ apiKey, model, message, contextLabel, candidates }) {
   const system = [
     "Tu es le moteur de prédiction d'une application de CAA par pictogrammes en français.",
