@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>VoixLibre</title>
+  <meta name="description" content="Communication par pictogrammes et synthèse vocale.">
+  <meta name="theme-color" content="#1f3a5f">
+  <!-- Installation sur l'écran d'accueil iPad (Safari > Partager > Sur l'écran d'accueil) -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VoixLibre">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app">
+    <header id="bar">
+      <button class="icon-btn" id="home" data-target data-action="home" data-scan-row="0" data-scan-order="0" aria-label="Accueil">🏠</button>
+      <div id="message" data-action="speak" role="button" aria-label="Lire le message">
+        <div id="chips"></div>
+        <div id="sentence" class="placeholder">Touchez des mots pour construire votre message…</div>
+      </div>
+      <span id="ctx" title="Contexte"></span>
+      <span id="head-status" hidden><span id="head-dot">🔴</span><button class="text-btn" id="recenter">Recentrer</button></span>
+      <button class="text-btn" id="edit-done" hidden>✏️ Terminer</button>
+      <button class="icon-btn" id="open-settings" aria-label="Réglages">⚙️</button>
+    </header>
+    <div id="suggest"></div>
+    <main id="board">
+      <div id="grid"></div>
+      <aside id="actions">
+        <button class="action speak" data-target data-action="speak" data-scan-row="0" data-scan-order="1"><span>▶</span>Parler</button>
+        <button class="action back" data-target data-action="back" data-scan-row="0" data-scan-order="2"><span>⌫</span>Effacer</button>
+        <button class="action clear" data-target data-action="clear" data-scan-row="0" data-scan-order="3"><span>✕</span>Tout effacer</button>
+        <button class="action ai" id="ai-btn" data-target data-action="ai" data-scan-row="0" data-scan-order="4" hidden><span>✨</span>Reformuler</button>
+      </aside>
+    </main>
+    <div id="scan-overlay" hidden></div>
+    <div id="head-pointer" hidden></div>
+    <div id="notice" hidden><span id="notice-text"></span><button class="text-btn" id="notice-ok">OK</button></div>
+  </div>
+
+  <section id="settings" hidden>
+    <header><button class="icon-btn" id="close-settings" aria-label="Retour">←</button><h1>Réglages (aidant)</h1></header>
+    <div id="settings-body"></div>
+  </section>
+
+  <dialog id="add-word">
+    <form method="dialog">
+      <h2>Ajouter un mot dans cette case</h2>
+      <label>Mot ou expression <input name="label" required autocomplete="off"></label>
+      <label>Emoji (pictogramme de secours) <input name="emoji" maxlength="4" autocomplete="off"></label>
+      <div class="chips" id="add-word-classes"></div>
+      <p class="hint">Le pictogramme ARASAAC est cherché automatiquement à partir du mot.</p>
+      <menu><button value="cancel" formnovalidate>Annuler</button><button value="ok" class="primary">Ajouter</button></menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
